@@ -1,3 +1,4 @@
+using System.Reflection;
 using HarmonyLib;
 
 namespace KillableSpitters.Patches;
@@ -7,8 +8,9 @@ namespace KillableSpitters.Patches;
 /// a downstream mod postfixes GlueGunProjectile.CollisionCheck. A spitter's damageable
 /// InfectionSpitterDamage is an IGlueTarget whose GlueTargetEnemyAgent and GetBaseAgent() are
 /// hardcoded null (decompile InfectionSpitterDamage.cs:126 and :53) because a spitter is not an
-/// EnemyAgent; DoorEnemyFixUpdated &lt;= 1.1.3 dereferences that without a guard in its
-/// GluePatches.Post_Collision postfix and throws a NullReferenceException. Because that throw is
+/// EnemyAgent; DoorEnemyFixUpdated (GluePatches.Post_Collision) and ToolBugFix
+/// (Foam/CollisionPatches.Post_Collision, the same code, only applied when DoorEnemyFixUpdated is
+/// absent) dereference that without a guard and throw a NullReferenceException. Because that throw is
 /// inside the il2cpp-&gt;managed trampoline there is no managed catch above it, so the game hard
 /// crashes on any C-Foam / glue-mine use once foaming a spitter is worthwhile — which is exactly what
 /// KillableSpitters makes it, by letting C-Foam kill spitters.
@@ -17,7 +19,7 @@ namespace KillableSpitters.Patches;
 /// and cannot itself NRE, and KillableSpitters never postfixes it, so a NullReferenceException
 /// surfacing here is always a foreign postfix. A Harmony Finalizer wraps the whole patch chain and
 /// receives that exception regardless of mod load order; we swallow it only for the spitter case and
-/// re-throw anything else unchanged. The real fix belongs upstream in DoorEnemyFixUpdated.
+/// re-throw anything else unchanged. The real fix belongs upstream (a null check on the agent).
 ///
 /// Armed only when needed: the suppression checks once (lazily, on the first NRE, by which time
 /// every plugin has loaded) whether any OTHER mod actually has a Harmony patch on CollisionCheck.
@@ -47,7 +49,8 @@ internal static class Fix_SpitterGlueCollisionCrash
 
     [HarmonyPatch(typeof(GlueGunProjectile), nameof(GlueGunProjectile.CollisionCheck))]
     [HarmonyFinalizer]
-    public static Exception? Finalize_CollisionCheck(GlueGunProjectile __instance, Exception? __exception)
+    public static Exception? Finalize_CollisionCheck(
+        GlueGunProjectile __instance, MethodBase __originalMethod, Exception? __exception)
     {
         // Pass through the no-exception path and anything that isn't the class we neutralize.
         if (!(__exception is NullReferenceException))
@@ -55,7 +58,9 @@ internal static class Fix_SpitterGlueCollisionCrash
 
         // Nobody else patches CollisionCheck: this NRE isn't the known foreign-postfix bug, and
         // vanilla can't throw it, so it must surface — never hide an unknown crash.
-        if (!ForeignPatchPresent())
+        if (!_foreignPatchSeen)
+            _foreignPatchSeen = ForeignPatches.Present(__originalMethod, "SpitterGlueCollisionCrash");
+        if (!_foreignPatchSeen)
             return __exception;
 
         bool hitSpitter;
@@ -85,48 +90,12 @@ internal static class Fix_SpitterGlueCollisionCrash
         {
             _logged = true;
             Plugin.Logger.LogWarning(
-                "[SpitterGlueCollisionCrash] Suppressed a downstream NullReferenceException from a " +
+                "[SpitterGlueCollisionCrash] Suppressed a NullReferenceException from another mod's " +
                 "GlueGunProjectile.CollisionCheck postfix on a glue-vs-spitter collision (e.g. " +
-                "DoorEnemyFixUpdated <= 1.1.3). That is the other mod's bug; KillableSpitters is " +
-                "neutralizing it so C-Foam / glue-mines keep working.");
+                "DoorEnemyFixUpdated, ToolBugFix). That patch expects a regular enemy; spitters " +
+                "aren't one, so KillableSpitters handles it to keep C-Foam / glue mines working.");
         }
 
         return null; // swallow
-    }
-
-    /// <summary>
-    /// True when a Harmony patch owned by anyone but this mod sits on CollisionCheck. A positive
-    /// answer is cached; a negative one is re-evaluated per NRE (they are rare). If the inspection
-    /// itself fails the historical fail-safe (armed) applies. Never throws.
-    /// </summary>
-    private static bool ForeignPatchPresent()
-    {
-        if (_foreignPatchSeen)
-            return true;
-
-        bool present;
-        try
-        {
-            var original = AccessTools.Method(typeof(GlueGunProjectile), nameof(GlueGunProjectile.CollisionCheck));
-            var owners = (original != null ? Harmony.GetPatchInfo(original)?.Owners : null)
-                ?.Where(owner => owner != Plugin.Name)
-                .ToList() ?? new List<string>();
-
-            present = owners.Count > 0;
-            Plugin.Logger.LogDebug(present
-                ? "[SpitterGlueCollisionCrash] Foreign CollisionCheck patch owner(s): " +
-                  $"{string.Join(", ", owners)} — spitter NRE suppression armed"
-                : "[SpitterGlueCollisionCrash] No foreign CollisionCheck patch — spitter NRE suppression disarmed");
-        }
-        catch (Exception ex)
-        {
-            present = true;
-            Plugin.Logger.LogWarning(
-                "[SpitterGlueCollisionCrash] Could not inspect CollisionCheck patches, arming the " +
-                $"suppression conservatively: {ex.Message}");
-        }
-
-        _foreignPatchSeen = present;
-        return present;
     }
 }

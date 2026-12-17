@@ -42,7 +42,7 @@ namespace KillableSpitters.Patches;
 internal static class Fix_SpitterMineTrigger
 {
     /// <summary>Sphere radius vanilla UpdateDetection casts with.</summary>
-    private const float BeamRadius = 0.1f;
+    internal const float BeamRadius = 0.1f;
 
     /// <summary>
     /// Safety bound on the look-past loop (spitters stepped over on one beam). Real beams cross at
