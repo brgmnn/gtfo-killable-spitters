@@ -10,10 +10,12 @@ namespace KillableSpitters.Patches;
 /// hardcoded null (decompile InfectionSpitterDamage.cs:126 and :53) because a spitter is not an
 /// EnemyAgent; DoorEnemyFixUpdated (GluePatches.Post_Collision) and ToolBugFix
 /// (Foam/CollisionPatches.Post_Collision, the same code, only applied when DoorEnemyFixUpdated is
-/// absent) dereference that without a guard and throw a NullReferenceException. Because that throw is
-/// inside the il2cpp-&gt;managed trampoline there is no managed catch above it, so the game hard
-/// crashes on any C-Foam / glue-mine use once foaming a spitter is worthwhile — which is exactly what
-/// KillableSpitters makes it, by letting C-Foam kill spitters.
+/// absent) dereference that without a guard and throw a NullReferenceException. A hard crash was
+/// reported with KillableSpitters + DoorEnemyFixUpdated once foaming spitters became worthwhile;
+/// the NRE alone is not what kills the game (the same unguarded deref in DoorEnemyFixUpdated's mine
+/// prefix only logs, see Fix_SpitterMineDetectionCrash), so the exact fatal path is unconfirmed.
+/// Swallowing the NRE here keeps the postfix chain from aborting and lets CollisionCheck return
+/// vanilla's result, so the glue lands on the spitter normally.
 ///
 /// Vanilla CollisionCheck (decompile GlueGunProjectile.cs:425-436) is pure physics plus field writes
 /// and cannot itself NRE, and KillableSpitters never postfixes it, so a NullReferenceException

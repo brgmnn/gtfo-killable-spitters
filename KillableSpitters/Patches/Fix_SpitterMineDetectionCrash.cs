@@ -10,7 +10,9 @@ namespace KillableSpitters.Patches;
 /// spitter. Both prefixes are a copy of vanilla UpdateDetection that, for any hit on the mine's
 /// enemy mask, calls GetBaseAgent() and dereferences agent.Position / agent.CourseNode. A
 /// spitter's damage collider sits on that mask, but its InfectionSpitterDamage.GetBaseAgent() is
-/// hardcoded null (decompile InfectionSpitterDamage.cs:53).
+/// hardcoded null (decompile InfectionSpitterDamage.cs:53). Observed with KillableSpitters 1.2 +
+/// DoorEnemyFixUpdated: not fatal, but the NRE is logged on every host FixedUpdate for as long as
+/// the beam rests on the spitter.
 ///
 /// Fix_SpitterMineTrigger cannot prevent this: HarmonyX runs every prefix even after one returns
 /// false, so the foreign prefix still executes and throws. A finalizer wraps the whole patch chain
