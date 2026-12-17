@@ -6,65 +6,41 @@ using KillableSpitters.Patches.Spitters;
 namespace KillableSpitters.Patches;
 
 /// <summary>
-/// Makes InfectionSpitterDamage.GetHealthRel() report a killable spitter's real
-/// health instead of the vanilla hardcoded 0 (decompile
-/// InfectionSpitterDamage.cs:57). With this mod a spitter HAS health, and the
-/// stub is now a lie that breaks third-party mods: ExtraWeaponCustomization
-/// (and anything else using the common "GetBaseDamagable().GetHealthRel() > 0"
-/// liveness idiom) classifies every spitter as already dead and refuses to
-/// damage it (EWC: EWCProjectileHitbox.ShouldDamage:395 kills custom
-/// projectiles, DOTController.Alive:119 purges DoTs before their first tick).
+/// Makes InfectionSpitterDamage.GetHealthRel() return the spitter's real health
+/// instead of vanilla's hardcoded 0. Mods like ExtraWeaponCustomization use
+/// "GetHealthRel() > 0" as a liveness check, so without this they treat every
+/// spitter as dead and won't damage it (EWC projectiles and DoTs).
 ///
-/// ICF WARNING — why this is NOT a Harmony patch: `GetHealthRel() => 0.0f` is
-/// a trivially-bodied method, and IL2CPP release links fold identical bodies
-/// into one shared native function (see the Patch_SpitterDamage class header
-/// for the original hammer-crash CTD this caused). A Harmony/native detour of
-/// that shared body would fire for every folded "return 0f" sibling in the
-/// binary with mismatched argument layouts. House rule: never detour a
-/// trivially-bodied il2cpp method.
+/// This is not a Harmony patch on purpose. `GetHealthRel() => 0f` is a trivial
+/// body, and IL2CPP folds identical bodies into one native function (ICF), so
+/// detouring it would hit every other folded "return 0f" method too. See
+/// Patch_SpitterDamage for the crash this caused. Never detour a trivial
+/// il2cpp method.
 ///
-/// Safe mechanism — redirect only this method's METADATA and this class's
-/// DISPATCH TABLE, never touching the shared native body:
-///  - write InfectionSpitterDamage.GetHealthRel's own Il2CppMethodInfo
-///    .methodPointer (each method keeps a distinct MethodInfo struct even when
-///    bodies fold). Covers every managed/interop call: Il2CppInterop proxies
-///    dispatch via il2cpp_object_get_virtual_method + il2cpp_runtime_invoke,
-///    both of which read the resolved MethodInfo's methodPointer (verified
-///    against this game's interop assembly — the IDamageable proxy body).
-///  - rewrite VirtualInvokeData.methodPtr in InfectionSpitterDamage's own
-///    class vtable for every slot backed by that MethodInfo. Covers native
-///    game-code interface call sites (e.g. sentry legacy detection), which
-///    call the cached vtable methodPtr directly.
-/// Hardcoded native direct calls to the folded body are not covered — audited:
-/// vanilla never direct-calls GetHealthRel on a spitter (all other callers are
-/// player-damage reads). The one vanilla interface-dispatch consumer that can
-/// see a live spitter — sentry legacy detection — no longer reaches the vtable
-/// at all: Fix_SpitterSentryTarget replaces that scan with managed code that
-/// calls GetHealthRel through the interop proxy (the methodPointer path). The
-/// vtable rewrite stays as defense in depth for any other native interface
-/// call site, so a "0 slots rewritten" warning below is informational.
+/// Instead we redirect only this method's own pointers, not the shared body:
+///  - the MethodInfo's methodPointer, which every interop call goes through.
+///  - the class vtable slots that use this MethodInfo, for native interface
+///    calls.
+/// Native direct calls to the folded body aren't covered, but vanilla never
+/// direct-calls GetHealthRel on a spitter. Sentry legacy detection now goes
+/// through managed code (Fix_SpitterSentryTarget), so the vtable rewrite is
+/// just a backup and the "0 slots rewritten" warning is harmless.
 ///
-/// The replacement (HealthRelThunk) is called from native code with the
-/// il2cpp instance-method ABI (this, MethodInfo*). It must never throw and
-/// must not call back into il2cpp — it only does managed dictionary lookups
-/// against SpitterKillManager's pointer map (IL2CPP's Boehm GC never moves
-/// objects, so raw native pointers are stable keys). Anything unknown, dead,
-/// over capacity or broken reports the vanilla 0.
+/// The thunk is called from native code, so it must never throw or call back
+/// into il2cpp. It only looks up SpitterKillManager's pointer map (Boehm GC
+/// doesn't move objects, so raw pointers are stable keys) and returns 0 for
+/// anything unknown.
 ///
-/// Failure mode: any validation mismatch or exception during Install aborts
-/// with a warning BEFORE any pointer is written, leaving vanilla behavior
-/// (writes are raw pointer stores that cannot throw; the scan that can throw
-/// happens first).
+/// Install validates everything before writing any pointer, so a failure
+/// leaves vanilla behaviour.
 /// </summary>
 internal static unsafe class Fix_SpitterHealthRel
 {
-    /// <summary>Native signature il2cpp invokes vtable/invoker targets with:
-    /// (this, MethodInfo*) -> float for a parameterless instance method.</summary>
+    // Native il2cpp signature for a parameterless instance method: (this, MethodInfo*).
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate float HealthRelFn(IntPtr thisPtr, IntPtr methodInfoPtr);
 
-    /// <summary>Roots the marshaled thunk delegate for the process lifetime —
-    /// its native stub is only pinned while the delegate is alive.</summary>
+    // Keeps the delegate alive so its native stub stays valid.
     private static HealthRelFn? _thunk;
 
     private static bool _warnedThunkFailure;
@@ -73,8 +49,7 @@ internal static unsafe class Fix_SpitterHealthRel
     internal static bool Installed { get; private set; }
 
     /// <summary>
-    /// Installs the redirect. Called once from Plugin.Load (the il2cpp domain
-    /// is fully loaded before BepInEx plugins run). Idempotent via Installed.
+    /// Installs the redirect. Called once from Plugin.Load.
     /// </summary>
     internal static void Install()
     {
@@ -102,8 +77,7 @@ internal static unsafe class Fix_SpitterHealthRel
 
             var method = UnityVersionHandler.Wrap((Il2CppMethodInfo*)methodPtr);
 
-            // Validate everything the game update could silently change before
-            // writing a single pointer.
+            // Check everything a game update could change before writing anything.
             var name = Marshal.PtrToStringAnsi(method.Name);
             if (name != "GetHealthRel")
             {
@@ -127,11 +101,9 @@ internal static unsafe class Fix_SpitterHealthRel
                 return;
             }
 
-            // Scan phase (may throw, nothing written yet): find every vtable
-            // slot backed by this exact MethodInfo — the interface slot(s) for
-            // IDamageable.GetHealthRel. The shared folded body itself may back
-            // any number of OTHER slots via different MethodInfos; those are
-            // deliberately untouched.
+            // Scan phase (may throw, nothing written yet). Find the vtable slots
+            // backed by this MethodInfo. Slots using the same folded body through
+            // other MethodInfos are left alone.
             var klassStruct = UnityVersionHandler.Wrap((Il2CppClass*)klass);
             var vtable = (VirtualInvokeData*)klassStruct.VTable;
             int vtableCount = klassStruct.VtableCount;
@@ -164,8 +136,7 @@ internal static unsafe class Fix_SpitterHealthRel
 
             if (slots.Count == 0)
             {
-                // Interop-driven calls (EWC) still work via the MethodInfo
-                // write; only hardcoded native interface call sites would miss.
+                // Interop calls (EWC) still work via the MethodInfo write.
                 Plugin.Logger.LogWarning(
                     "[SpitterHealthRel] No vtable slot referenced GetHealthRel's MethodInfo — native " +
                     "interface dispatch keeps the vanilla 0 (managed/interop callers are still redirected)");
@@ -187,8 +158,7 @@ internal static unsafe class Fix_SpitterHealthRel
     }
 
     /// <summary>
-    /// The redirected GetHealthRel body. Native callback: never throws, no
-    /// il2cpp re-entry, no allocations on the lookup path.
+    /// The new GetHealthRel body. Called from native code, so it must never throw.
     /// </summary>
     private static float HealthRelThunk(IntPtr thisPtr, IntPtr methodInfoPtr)
     {
@@ -222,10 +192,8 @@ internal static unsafe class Fix_SpitterHealthRel
     }
 
     /// <summary>
-    /// One-shot per-level visibility that the redirect actually took, called
-    /// from SpitterKillManager once the level's pointer map is registered:
-    /// invokes GetHealthRel through the interop proxy (the same dispatch EWC
-    /// uses) and logs the value — expected 1 for an undamaged live spitter.
+    /// Logs GetHealthRel for one spitter per level, through the same interop
+    /// path EWC uses, to show the redirect works.
     /// </summary>
     internal static void LogSmokeCheck(global::InfectionSpitterDamage damage)
     {

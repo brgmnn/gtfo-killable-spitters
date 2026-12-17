@@ -7,51 +7,35 @@ using UnityEngine;
 namespace KillableSpitters.Patches.Spitters;
 
 /// <summary>
-/// Plays the Flyer's death effect — the FXC_FlyerDeath gib burst plus the
-/// FLYER_DIE squelch — at a spitter's position when it dies, so the death
-/// reads as the spitter being destroyed. Called once per live death from
-/// SpitterKillManager, landing together with the death pop (at pop
-/// completion, or immediately when a just-finished pop is adopted), with
-/// FinalizeSpitter's deadline path as the never-lost fallback; silent
-/// recall/reconcile removals never reach here.
+/// Plays the Flyer's death burst (FXC_FlyerDeath) and FLYER_DIE sound where a
+/// spitter dies. Silent removals (recall/reconcile) don't call this.
 ///
-/// The Flyer's death visual is a standalone pooled FX prefab played at a
-/// world position (old decompile ES_HitreactFlyer.cs:38,122); it has no
-/// dependency on the flyer's mesh, so it works anywhere. In the current game
-/// build the prefab reference lives as a serialized field on the flyer
-/// model's FlyerAnimationController (m_deathFX), and the flyer's own pool is
-/// only created when a flyer spawns — so in flyer-less levels the prefab is
-/// read off the pre-built enemy prefab instead: EnemyPrefabManager generates
-/// prefabs for EVERY EnemyDataBlock when enemy assets load, regardless of
-/// level contents, and never destroys them (EnemyPrefabManager.cs:40-73).
-/// FX pools are keyed by prefab name (FX_Manager.cs:194-211), so the pool
-/// created here is exactly the one a later-spawning flyer would reuse.
+/// The flyer's FX pool only exists once a flyer spawns, so otherwise we take
+/// the prefab from the flyer's pre-built enemy prefab (EnemyPrefabManager
+/// builds one for every EnemyDataBlock). Pools are keyed by prefab name, so a
+/// later flyer reuses the same pool.
 ///
-/// Failure containment mirrors SpitterVisuals: this is cosmetic, so any
-/// unexpected exception trips a local one-shot _broken flag (no more bursts)
-/// rather than SpitterKillManager.Break. ObjectCollectedException is the
-/// known transient IL2CPP GC race and only skips the current burst.
+/// Cosmetic only: errors disable it locally instead of calling
+/// SpitterKillManager.Break.
 /// </summary>
 public static class SpitterDeathFx
 {
-    /// <summary>EnemyDataBlock persistentID of the Flyer, whose death FX and
-    /// sound this borrows.</summary>
+    // Flyer EnemyDataBlock persistentID.
     private const uint FlyerEnemyId = 42;
 
-    /// <summary>Pool lookups are keyed by prefab name.</summary>
+    // Pool lookups are keyed by prefab name.
     private const string DeathFxPrefabName = "FXC_FlyerDeath";
 
-    /// <summary>One-shot cosmetic kill-switch (never affects the kill flow).</summary>
     private static bool _broken;
 
     private static bool _warnedNoPool;
 
-    /// <summary>Cached pool; Unity-null when destroyed, then re-resolved.</summary>
+    // Re-resolved when the pool gets destroyed.
     private static FX_Pool? _pool;
 
     /// <summary>
-    /// Plays the death burst and sound at <paramref name="position"/> on this
-    /// peer. The sound posts even when the visual pool cannot be resolved.
+    /// Plays the death burst and sound on this peer. The sound still plays
+    /// if the FX pool can't be found.
     /// </summary>
     public static void PlayAt(Vector3 position)
     {
@@ -73,13 +57,12 @@ public static class SpitterDeathFx
             if (effect == null)
                 return;
 
-            // Vanilla flyer death call shape (ES_HitreactFlyer.cs:122).
+            // Same call as the vanilla flyer death (ES_HitreactFlyer).
             effect.Play(null, position, Quaternion.identity);
         }
         catch (ObjectCollectedException)
         {
-            // Transient IL2CPP GC race (see SpitterVisuals) — drop this burst
-            // and re-resolve on the next death.
+            // IL2CPP GC race (see SpitterVisuals). Skip this burst.
             _pool = null;
         }
         catch (Exception ex)
@@ -94,14 +77,14 @@ public static class SpitterDeathFx
         if (_pool != null)
             return _pool;
 
-        // A flyer already spawned this session — its own pool exists.
+        // Exists if a flyer has already spawned.
         _pool = FX_Manager.GetPreloadedEffectPool(DeathFxPrefabName);
         if (_pool != null)
             return _pool;
 
         var prefab = GetDeathFxPrefab();
 
-        // Old-build fallback, where the FX prefab lived in Resources.
+        // Older builds kept the prefab in Resources.
         if (prefab == null)
             prefab = Resources.Load<GameObject>(DeathFxPrefabName);
 
@@ -111,9 +94,7 @@ public static class SpitterDeathFx
         return _pool;
     }
 
-    /// <summary>Reads the serialized death-FX prefab off the flyer's
-    /// pre-built enemy prefab (built for every EnemyDataBlock at asset load,
-    /// flyers in the level or not).</summary>
+    // Works even in levels without flyers.
     private static GameObject? GetDeathFxPrefab()
     {
         var flyerPrefab = EnemyPrefabManager.GetEnemyPrefab(FlyerEnemyId);

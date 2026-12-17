@@ -4,14 +4,13 @@ using HarmonyLib;
 namespace KillableSpitters.Patches;
 
 /// <summary>
-/// Detects Harmony patches other mods placed on a method. Used by the crash finalizers, which only
-/// arm when a foreign patch exists so an unrelated vanilla exception is never hidden.
+/// Checks whether another mod has patched a method. The crash finalizers only kick in
+/// when one has, so we don't hide unrelated exceptions.
 /// </summary>
 internal static class ForeignPatches
 {
     /// <summary>
-    /// True when a Harmony patch owned by anyone but this mod sits on <paramref name="original"/>.
-    /// If the inspection itself fails, answers true (arm conservatively). Never throws.
+    /// True if someone other than us patches <paramref name="original"/>. Returns true if the check fails.
     /// </summary>
     internal static bool Present(MethodBase original, string logTag)
     {

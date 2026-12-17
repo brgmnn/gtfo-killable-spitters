@@ -8,41 +8,22 @@ using KillableSpitters.Patches.Spitters;
 namespace KillableSpitters.Patches.Compat;
 
 /// <summary>
-/// Makes ExtraWeaponCustomization foam (the Foam weapon property) foam
-/// spitters. EWC never flies a real GlueGunProjectile — it attaches glue
-/// through its own FoamActionManager — so the vanilla
-/// AddGlue → OnIncomingGlue path this mod taps never fires. Worse, spitters
-/// are filtered out twice before any foam logic runs: a spitter hit classifies
-/// as DamageType.Object (agent-less damageable, EWC DamageType.cs:137-146),
-/// and Foam both blacklists Object at the trigger level (Foam.cs:47 via
-/// SetValidTriggers, applied to each trigger in Effect.VerifyTriggers) and
-/// skips Object contexts at runtime (Foam.cs:59-60) — its enemy branch
-/// hard-casts Dam_EnemyDamageLimb, so the blacklist is load-bearing as
-/// written.
+/// Makes EWC foam glue spitters. EWC doesn't use GlueGunProjectile, and its
+/// Foam effect blacklists DamageType.Object (what a spitter hit counts as)
+/// because its enemy code hard-casts Dam_EnemyDamageLimb.
 ///
-/// Two patches, applied manually by EWCCompat (no [HarmonyPatch] attributes —
-/// see EWCCompat structure rules). TriggerApply is patched BEFORE the ctor so
-/// a partial failure can never leave the blacklist relaxed with nothing
-/// consuming the resulting contexts:
-///  - TriggerApply prefix: applies the spitter reaction for Object contexts
-///    whose damageable is a spitter, then lets the original run untouched (it
-///    skips those same contexts, so nothing double-applies). The reaction is
-///    vanilla glue: InfectionSpitter.OnIncomingGlue() → replicated SendGlued →
-///    DoGetGlued on every peer → this mod's existing freeze/kill clock
-///    (SpitterKillManager.OnSpitterGlued), identical to a C-foam globber hit.
-///    Vanilla spitters fully freeze on ANY glue volume, so any positive foam
-///    amount glues — EWC's per-enemy foam accumulation deliberately does not
-///    apply (a spitter has no Dam_EnemyDamageBase glue meter to fill).
-///  - Foam ctor postfix: clears the Object bit from the ctor blacklist (a
-///    private Effect field) and from the already-verified default trigger, so
-///    spitter hit contexts actually reach TriggerApply. JSON-deserialized
-///    triggers pick the reduced blacklist up via Effect.VerifyTriggers.
-///    Lock/door hits also start flowing as contexts, but the original loop
-///    still skips every Object context itself, so their behavior is unchanged.
+///  - Foam ctor postfix: removes Object from the blacklist so spitter hits
+///    reach TriggerApply. Other Object hits (locks, doors) are still skipped
+///    by the original.
+///  - TriggerApply prefix: calls InfectionSpitter.OnIncomingGlue() for spitter
+///    hits, same as a C-foam hit. Any amount of foam fully glues a spitter.
+///
+/// TriggerApply is patched first so a half-applied patch can't leave the
+/// blacklist relaxed with nothing handling it.
 /// </summary>
 internal static class Fix_EWCFoam
 {
-    /// <summary>Permanently fall back to EWC-default behavior if a patch ever throws.</summary>
+    // Set if a patch throws, disables both for the session
     private static bool _broken;
 
     private static bool _applied;
@@ -57,8 +38,7 @@ internal static class Fix_EWCFoam
         var ctor = AccessTools.Constructor(typeof(Foam), Type.EmptyTypes)
             ?? throw new MissingMethodException("EWC Foam constructor not found");
 
-        // Resolve the private blacklist field up front so a rename fails the
-        // whole apply (EWCCompat warns) instead of breaking mid-game.
+        // Resolve the private field now so a rename fails here, not mid-game.
         _ = Cache.BlacklistType;
 
         harmony.Patch(triggerApply, prefix: new HarmonyMethod(typeof(Fix_EWCFoam), nameof(Pre_TriggerApply)));
@@ -67,8 +47,7 @@ internal static class Fix_EWCFoam
         _applied = true;
     }
 
-    /// <summary>EWC-typed reflection handles, resolved lazily on first touch
-    /// (only ever from code paths that already require EWC).</summary>
+    // Lazy so EWC types only load when EWC is present
     private static class Cache
     {
         internal static readonly AccessTools.FieldRef<Effect, DamageType> BlacklistType =
@@ -84,9 +63,7 @@ internal static class Fix_EWCFoam
         {
             Cache.BlacklistType(__instance) &= ~DamageType.Object;
 
-            // The default BulletLanded trigger was created and verified inside
-            // the ctor, so it already carries the Object blacklist — clear it
-            // there too (each trigger keeps its own accumulated BlacklistType).
+            // The default trigger was already set up in the ctor, so clear it there too.
             var coordinator = __instance.Trigger;
             if (coordinator == null)
                 return;
@@ -126,10 +103,8 @@ internal static class Fix_EWCFoam
                 if (damageable == null)
                     continue;
 
-                // A spitter exposes several colliders and EWC accumulates one
-                // context per hit, so a shotgun / burst lands K contexts on one
-                // spitter. One OnIncomingGlue per spitter per apply — each call
-                // is a replicated SendGlued (packet + foam sound on every peer).
+                // Several hits can land on one spitter. Glue it once, since each
+                // call sends a network packet and plays a sound.
                 gluedSpitters ??= new HashSet<IntPtr>();
                 if (!gluedSpitters.Add(damageable.Pointer))
                     continue;
@@ -138,8 +113,7 @@ internal static class Fix_EWCFoam
                 if (spitter == null || SpitterKillManager.IsDeadOrDying(spitter.m_spitterIndex))
                     continue;
 
-                // Foam strength scales like EWC's own sizeMod; a spitter only
-                // cares that SOME foam landed (vanilla full-freeze semantics).
+                // Any foam at all fully freezes a spitter
                 var sizeMod = tContext.triggerAmt * (__instance.IgnoreFalloff ? 1f : damContext.Falloff);
                 if (Math.Max(__instance.Amount, __instance.BubbleAmount) * sizeMod <= 0f)
                     continue;

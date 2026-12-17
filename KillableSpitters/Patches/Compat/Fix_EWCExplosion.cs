@@ -7,38 +7,21 @@ using UnityEngine;
 namespace KillableSpitters.Patches.Compat;
 
 /// <summary>
-/// Makes ExtraWeaponCustomization explosions damage spitters. EWC does not use
-/// vanilla DamageUtil explosions (so the DamageTargetPos fix in
-/// Fix_SpitterExplosionDamage never applies to them); its own target search in
-/// ExplosionManager.DoExplosionDamage enumerates AIG course-node enemies
-/// (EnemyAgents only), players, and — only with DamageLocks — an OverlapSphere
-/// on the Dynamic layer. Spitter damage colliders are agent-less objects on
-/// the EnemyDamagable layer, so no search path can ever return one
-/// (EWC ExplosionManager.cs:70-79; the AgentType "lock" damage branch that
-/// WOULD handle them at :201-206 is unreachable).
+/// Makes EWC explosions damage spitters. EWC's ExplosionManager.DoExplosionDamage
+/// only looks for EnemyAgents and players, so spitter colliders are never found.
 ///
-/// This postfix sweeps the blast radius for spitter colliders and routes the
-/// damage through the vanilla IDamageable.ExplosionDamage forwarder — i.e.
-/// into InfectionSpitter.OnIncomingDamage and this mod's existing funnel
-/// (pop + host health report, per-hit clamp included), exactly like a vanilla
-/// explosion hit. Damage mirrors EWC's own scaling for enemy targets
-/// (distance.MapInverted(InnerRadius, Radius, MaxDamage, MinDamage, Exponent)
-/// * triggerAmt * falloffMod — EWC ExplosionManager.SendExplosionDamage,
-/// replicated locally rather than calling EWC internals; EWC's per-shot stat
-/// mods are not applied), with the same world-geometry line-of-sight gate
-/// vanilla explosions use.
+/// The postfix finds spitter colliders in the blast radius and calls the
+/// vanilla ExplosionDamage on them, so damage goes through
+/// InfectionSpitter.OnIncomingDamage like any vanilla explosion. Damage copies
+/// EWC's falloff maths (ExplosionManager.SendExplosionDamage) but not EWC's
+/// per-shot stat mods. Uses the same line-of-sight check as vanilla explosions.
 ///
-/// DoExplosionDamage runs exactly once per explosion, on the client that owns
-/// the shot (gated upstream on the locally-managed owner; EWC's sync path
-/// receives through separate Internal_Receive* methods that never re-enter
-/// it), so the existing shooter-reports-to-host netcode needs no changes.
-///
-/// Applied manually by EWCCompat only when EWC is loaded — no [HarmonyPatch]
-/// attributes here (see EWCCompat structure rules).
+/// DoExplosionDamage runs once, on the shooter's client, so the usual
+/// shooter-reports-to-host flow works unchanged.
 /// </summary>
 internal static class Fix_EWCExplosion
 {
-    /// <summary>Permanently fall back to EWC-default behavior if the postfix ever throws.</summary>
+    // Set if the postfix throws, disables it for the session
     private static bool _broken;
 
     private static bool _applied;
@@ -57,9 +40,8 @@ internal static class Fix_EWCExplosion
         _applied = true;
     }
 
-    // Harmony binds these by parameter name, so the postfix survives EWC
-    // adding parameters (4.13 grew DoExplosionDamage to six) as long as these
-    // three keep their names.
+    // Harmony matches parameters by name, so this keeps working if EWC adds
+    // more (4.13 has six) as long as these names stay.
     public static void Post_DoExplosionDamage(
         Vector3 position, float falloffMod, Explosive explosiveBase, float triggerAmt)
     {
@@ -68,8 +50,7 @@ internal static class Fix_EWCExplosion
 
         try
         {
-            // Mirror the original's early-outs (its FriendlyRadius-only case
-            // deals no enemy damage, so neither do we).
+            // Same early-outs as the original
             var radius = explosiveBase.Radius;
             if (radius <= 0f)
                 return;
@@ -89,7 +70,7 @@ internal static class Fix_EWCExplosion
                 if (!SpitterColliders.TryGetDamage(collider, out var damageable))
                     continue;
 
-                // A spitter can expose several colliders — one damage report each.
+                // A spitter has several colliders, only damage it once.
                 hitSpitters ??= new HashSet<IntPtr>();
                 if (!hitSpitters.Add(damageable.Pointer))
                     continue;
@@ -105,10 +86,7 @@ internal static class Fix_EWCExplosion
                 var damage = MapInverted(
                     Vector3.Distance(position, point),
                     explosiveBase.InnerRadius, radius, maxDamage, minDamage, explosiveBase.Exponent);
-                // The same two scalars EWC applies to every enemy hit: the
-                // trigger amount and the shot's own falloff (1 when
-                // IgnoreFalloff). EWC's per-shot stat mods (WeaponStatContext,
-                // External/InnateDamageMod) are deliberately not replicated.
+                // Same scaling EWC applies to enemies, minus its stat mods.
                 damage *= triggerAmt * falloffMod;
 
                 if (damage <= 0f)
@@ -125,9 +103,7 @@ internal static class Fix_EWCExplosion
         }
     }
 
-    /// <summary>EWC's NumExtensions.MapInverted, replicated so the compat
-    /// doesn't reach into EWC internals: full damage inside the inner radius,
-    /// scaling to minDamage at the outer radius (optionally exponential).</summary>
+    // Copy of EWC's NumExtensions.MapInverted so we don't depend on EWC internals.
     private static float MapInverted(
         float distance, float innerRadius, float radius, float maxDamage, float minDamage, float exponent)
     {

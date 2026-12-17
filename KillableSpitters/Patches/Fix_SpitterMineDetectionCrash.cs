@@ -5,38 +5,27 @@ using UnityEngine;
 namespace KillableSpitters.Patches;
 
 /// <summary>
-/// Neutralizes the NullReferenceException DoorEnemyFixUpdated (MinePatches.Pre_Detection) and
-/// ToolBugFix (Mines/DetectionPatches.Pre_Detection) throw when a mine laser's nearest hit is a
-/// spitter. Both prefixes are a copy of vanilla UpdateDetection that, for any hit on the mine's
-/// enemy mask, calls GetBaseAgent() and dereferences agent.Position / agent.CourseNode. A
-/// spitter's damage collider sits on that mask, but its InfectionSpitterDamage.GetBaseAgent() is
-/// hardcoded null (decompile InfectionSpitterDamage.cs:53). Observed with KillableSpitters 1.2 +
-/// DoorEnemyFixUpdated: not fatal, but the NRE is logged on every host FixedUpdate for as long as
-/// the beam rests on the spitter.
+/// Same null GetBaseAgent() deref as Fix_SpitterGlueCollisionCrash, but in DoorEnemyFixUpdated
+/// (MinePatches.Pre_Detection) and ToolBugFix (Mines/DetectionPatches.Pre_Detection) when a mine
+/// laser hits a spitter. With DEFU it isn't fatal, but it logs every host FixedUpdate while the beam
+/// is on a spitter.
 ///
-/// Fix_SpitterMineTrigger cannot prevent this: HarmonyX runs every prefix even after one returns
-/// false, so the foreign prefix still executes and throws. A finalizer wraps the whole patch chain
-/// regardless of load order. It swallows the exception only when another mod patches
-/// UpdateDetection and the beam's nearest hit really is a spitter; anything else is re-thrown.
+/// Fix_SpitterMineTrigger can't stop this because HarmonyX runs every prefix even after one returns
+/// false. The finalizer swallows the NRE only when another mod patches UpdateDetection and the beam
+/// hits a spitter.
 ///
-/// Limitation: the throw also skips Fix_SpitterMineTrigger's look-past (when the foreign prefix
-/// runs first) and vanilla, so while DoorEnemyFixUpdated / ToolBugFix are installed a mine whose
-/// beam is blocked by a spitter does not fire at an enemy crossing the beam behind it. The mine
-/// never detonates on the spitter itself, which is the outcome that matters.
-///
-/// Detection only runs on the host (MineDeployerInstance.FixedUpdate gates on SNet.IsMaster).
-/// UpdateDetection has a real body, so patching it is safe per the identical-code-folding rule.
+/// Limitation: with DEFU/ToolBugFix installed, a spitter blocking the beam also hides enemies behind
+/// it. The mine still never fires on the spitter. Detection only runs on the host.
 /// </summary>
 [HarmonyPatch]
 internal static class Fix_SpitterMineDetectionCrash
 {
     private const string LogTag = "SpitterMineDetectionCrash";
 
-    /// <summary>One-time log: the foreign prefix throws on every FixedUpdate while the beam
-    /// stays on a spitter.</summary>
+    // Log once, it would otherwise fire every FixedUpdate
     private static bool _logged;
 
-    /// <summary>Only the positive answer is cached; see Fix_SpitterGlueCollisionCrash.</summary>
+    // Only the positive answer is cached, see Fix_SpitterGlueCollisionCrash
     private static bool _foreignPatchSeen;
 
     [HarmonyPatch(typeof(MineDeployerInstance_Detect_Laser),
@@ -70,10 +59,8 @@ internal static class Fix_SpitterMineDetectionCrash
     }
 
     /// <summary>
-    /// Re-runs the beam probe every UpdateDetection variant starts with (same frame, same physics
-    /// state) and reports whether its nearest hit is a spitter. A probe that throws means the mine
-    /// itself is broken (vanilla can leave m_lineRendererAlign null), which is not the spitter case,
-    /// so the original exception surfaces.
+    /// Redoes the beam spherecast and checks if the nearest hit is a spitter. If that throws the
+    /// mine itself is broken (m_lineRendererAlign can be null), so the original exception is kept.
     /// </summary>
     private static bool BeamHitsSpitter(MineDeployerInstance_Detect_Laser instance)
     {

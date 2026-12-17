@@ -5,83 +5,45 @@ using UnityEngine;
 namespace KillableSpitters.Patches.Spitters;
 
 /// <summary>
-/// Damage-state visuals for killable spitters: the body glow shifts
-/// green → orange → red as health drops, pops of a damaged spitter tint by
-/// its missing health, and the death pop renders fully red. All state and
-/// call sites are driven by SpitterKillManager; this class owns only the
-/// color math, the propBlock writes and the FX tint/restore registry.
+/// Damage visuals: the body glow goes green, orange, red as health drops,
+/// pops are tinted the same way, and the death pop is red. SpitterKillManager
+/// decides when; this class does the colours.
 ///
-/// Body glow: vanilla writes _GlowColor in exactly two places — once at
-/// AssignCourseNode (s_startGlowColor, decompile InfectionSpitter.cs:178) and
-/// every frame during a pop wind-up (s_glowColor * m_explodeProgression,
-/// line 508, whose completion write lands back on s_startGlowColor). The
-/// retraction writes reuse the same MaterialPropertyBlock and therefore
-/// preserve whatever color we set. So a tint persists on its own; wind-up
-/// ramps are overridden per-frame from the Update postfix (which runs after
-/// vanilla), and the tint is re-applied once when a pop completes.
+/// Body glow: vanilla only writes _GlowColor at AssignCourseNode and during a
+/// pop wind-up, so a tint sticks on its own. We override the wind-up per
+/// frame from the Update postfix and re-apply the tint after a pop.
 ///
-/// FX tint: FX_InfectionSpit has no color API — it is a pooled GameObject
-/// tree of ParticleSystems. We set each system's MainModule.startColor before
-/// the burst simulates (the pop plays inside the same vanilla Update our
-/// postfix follows; particle simulation happens after script updates, so the
-/// tint lands before anything renders). This REPLACES the prefab's original
-/// startColor gradient with a flat color — best effort; tune the color
-/// constants below in-game.
+/// FX tint: FX_InfectionSpit has no colour API, so we replace each particle
+/// system's startColor with a flat colour before the burst simulates.
+/// The pool is shared with infectious enemy projectiles and lives all
+/// session, so every tint must be restored: death pops on finalize, other
+/// pops on a short timer.
 ///
-/// Restore is mandatory and deferred: FX pools live for the whole game
-/// session (FX_Manager is a GlobalManager; FX_Pool.OnLevelCleanup only
-/// returns instances, never destroys them) and the FX_InfectionSpit pool is
-/// ALSO used by infectious enemy projectiles (decompile ProjectileBase.cs:59,
-/// 95) — an un-restored red instance would splash red from projectile hits
-/// and leak across levels. Death-pop tints are restored when the spitter
-/// finalizes (bounded by SpitterKillManager's 5s deadline); damaged-pop tints
-/// restore on a ~3s timer (past the burst lifetime), ticked from the Update
-/// postfix — the spitter that just popped keeps Updating for ≥30s
-/// (m_freezeTime), guaranteeing a driver while restores are pending.
-///
-/// Failure containment: a tint failure must never break the kill flow. Tint
-/// paths trip a local one-shot _visualsBroken flag (vanilla colors from then
-/// on) instead of SpitterKillManager.Break; restore paths keep running even
-/// when broken so a half-applied tint still gets cleaned up.
-///
-/// IL2CPP GC-race hardening: interop's MinMaxGradient and MainModule are
-/// boxed IL2CPP classes, and IL2CPP's Boehm GC does not scan the .NET stack —
-/// a freshly allocated boxed object can be collected before Il2CppInterop
-/// attaches its GCHandle (ObjectCollectedException), most likely exactly at
-/// pop frames (peak GC pressure). Therefore: startColor writes go through ONE
-/// long-lived shared MinMaxGradient (mutated per use; set_startColor copies
-/// by value into the native module), originals are captured BY VALUE (never
-/// as a boxed wrapper reference), the boxed MainModule is cached per system,
-/// and the operations that still allocate IL2CPP-side (first capture,
-/// GetComponentsInChildren, the particle array) retry on
-/// ObjectCollectedException and skip — never trip _visualsBroken — if the
-/// race persists.
-///
-/// Out of scope: the on-visor splatter (ScreenLiquid "spitterJizz") is a
-/// global ScriptableObject shared with infectious projectiles — it stays
-/// vanilla green.
+/// Gotchas:
+/// - Tint errors disable visuals locally, never the kill feature. Restores
+///   keep running regardless.
+/// - IL2CPP's GC can collect freshly boxed objects before interop roots them
+///   (ObjectCollectedException), especially on pop frames. So we reuse one
+///   shared MinMaxGradient, store originals by value, cache MainModule, and
+///   retry the remaining allocations.
+/// - The visor splatter is a shared ScriptableObject and stays green.
 /// </summary>
 public static class SpitterVisuals
 {
     #region Tunables
 
-    /// <summary>Seconds after a damaged (non-death) pop before its FX tint is
-    /// restored; must exceed the burst's visual lifetime.</summary>
+    // Must outlast the burst.
     private const float FxRestoreSeconds = 3f;
 
-    /// <summary>Steady-glow scale relative to the ramp-scale base colors —
-    /// matches vanilla, where s_startGlowColor = s_glowColor * 0.6.</summary>
+    // Vanilla: s_startGlowColor = s_glowColor * 0.6.
     private const float SteadyGlowScale = 0.6f;
 
-    // Body glow base colors (ramp scale, matching vanilla's premultiplied
-    // s_glowColor intensity). Green is read from the live game static so a
-    // game rebalance can't desync us; orange/red are the feature's tunables.
+    // Glow colours at wind-up scale, like s_glowColor. Green comes from the
+    // game itself.
     private static readonly Color OrangeGlowBase = new Color(1f, 0.45f, 0f) * 0.5f;
     private static readonly Color RedGlowBase = new Color(1f, 0.06f, 0.04f) * 0.5f;
 
-    // Pop particle colors (full-brightness flat startColor replacements).
-    // GreenPop approximates the vanilla infection-goo hue for barely-damaged
-    // pops, since tinting replaces the prefab's original gradient.
+    // Pop particle colours. Green approximates the vanilla goo colour.
     private static readonly Color32 GreenPopColor = new(60, 255, 200, 255);
     private static readonly Color32 OrangePopColor = new(255, 150, 30, 255);
     private static readonly Color32 RedPopColor = new(255, 24, 16, 255);
@@ -91,27 +53,17 @@ public static class SpitterVisuals
     /// <summary>The death pop's particle color.</summary>
     public static Color32 DeathPopColor => RedPopColor;
 
-    /// <summary>One-shot local kill-switch for the tint paths only; restore
-    /// paths ignore it. The kill feature is unaffected.</summary>
+    // Disables tinting only. Restores ignore it.
     private static bool _visualsBroken;
 
     #region FX tint registry
 
-    /// <summary>Attempts for operations that can hit the transient IL2CPP
-    /// GC race (ObjectCollectedException) before skipping.</summary>
+    // Retries for the IL2CPP GC race before skipping.
     private const int GcRaceAttempts = 3;
 
-    /// <summary>
-    /// Original startColor of a tinted ParticleSystem, captured BY VALUE — a
-    /// stored boxed MinMaxGradient wrapper could itself be a collected object
-    /// that throws at restore time. The Gradient references stay alive because
-    /// Il2CppInterop's GCHandle on each stored wrapper roots the native
-    /// object (the particle system's own configuration does NOT hold them
-    /// while our tint has replaced it). The boxed
-    /// MainModule is cached because every ps.main call allocates IL2CPP-side;
-    /// it stays valid as long as the ParticleSystem lives (it only wraps the
-    /// system pointer).
-    /// </summary>
+    // Original startColor, stored by value since a stored boxed wrapper could
+    // be collected. Our wrappers keep the Gradients alive. MainModule is
+    // cached because every ps.main call allocates.
     private readonly struct OriginalStartColor
     {
         public readonly ParticleSystem Ps;
@@ -135,32 +87,24 @@ public static class SpitterVisuals
         }
     }
 
-    /// <summary>The single long-lived boxed gradient every startColor write
-    /// goes through (created once, then rooted by this static — immune to the
-    /// allocation race). set_startColor copies it by value into the native
-    /// module, so mutation + reuse is safe.</summary>
+    // Reused for every startColor write. The setter copies it, so reuse is safe.
     private static ParticleSystem.MinMaxGradient? _sharedGradient;
 
-    /// <summary>Original startColor per tinted ParticleSystem, keyed by
-    /// GetInstanceID. Captured only when absent so a re-tint can never record
-    /// our own color as the "original".</summary>
+    // Keyed by instance ID. Only captured once so a re-tint can't save our
+    // own colour as the original.
     private static readonly Dictionary<int, OriginalStartColor> _tintedSystems = new();
 
-    /// <summary>Restore time per tinted system. float.MaxValue = anchored to a
-    /// spitter's finalization (death pops) rather than a timer.</summary>
+    // float.MaxValue means "restore on finalize" (death pops).
     private static readonly Dictionary<int, float> _pendingRestores = new();
 
-    /// <summary>Finalize-anchored tinted systems per dying spitter.</summary>
+    // Death-pop systems per dying spitter.
     private static readonly Dictionary<ushort, List<int>> _tintedBySpitter = new();
 
     #endregion
 
     #region Color math
 
-    /// <summary>
-    /// Ramp-scale body glow color for a health fraction: green → orange over
-    /// the first half of lost health, orange → red over the second.
-    /// </summary>
+    // Green to orange over the first half of lost health, then orange to red.
     private static Color GetBaseGlow(float healthRel)
     {
         healthRel = Mathf.Clamp01(healthRel);
@@ -170,8 +114,7 @@ public static class SpitterVisuals
             : Color.Lerp(OrangeGlowBase, RedGlowBase, (0.5f - healthRel) * 2f);
     }
 
-    /// <summary>Particle color for a damaged (non-death) pop, same two-segment
-    /// progression as the body glow.</summary>
+    /// <summary>Particle colour for a non-death pop, same scale as the glow.</summary>
     public static Color32 GetPopColor(float healthRel)
     {
         healthRel = Mathf.Clamp01(healthRel);
@@ -186,9 +129,7 @@ public static class SpitterVisuals
     #region Body glow
 
     /// <summary>
-    /// Writes the glow color exactly the way vanilla does (decompile
-    /// InfectionSpitter.cs:507-509). s_glowColorID is valid: the first
-    /// AssignCourseNode necessarily ran before any spitter could be shot.
+    /// Writes the glow the same way vanilla does (InfectionSpitter.Update).
     /// </summary>
     public static void ApplyBodyGlow(InfectionSpitter spitter, Color color)
     {
@@ -205,8 +146,7 @@ public static class SpitterVisuals
         }
         catch (ObjectCollectedException)
         {
-            // Transient IL2CPP GC race — skip this write (the next glow
-            // application self-corrects); never a reason to disable visuals.
+            // IL2CPP GC race. Skip, the next write fixes it.
         }
         catch (Exception ex)
         {
@@ -214,13 +154,11 @@ public static class SpitterVisuals
         }
     }
 
-    /// <summary>Steady damage tint (works on disabled/Frozen spitters too —
-    /// it's a direct propBlock write).</summary>
+    /// <summary>Steady damage tint. Works on frozen spitters too.</summary>
     public static void ApplyDamageTint(InfectionSpitter spitter, float healthRel)
         => ApplyBodyGlow(spitter, GetBaseGlow(healthRel) * SteadyGlowScale);
 
-    /// <summary>Per-frame wind-up ramp override for a damaged spitter's normal
-    /// pop (replaces vanilla's green s_glowColor * progression write).</summary>
+    /// <summary>Per-frame wind-up glow for a damaged spitter's pop.</summary>
     public static void ApplyDamageRamp(InfectionSpitter spitter, float healthRel)
     {
         if (spitter == null)
@@ -229,7 +167,7 @@ public static class SpitterVisuals
         ApplyBodyGlow(spitter, GetBaseGlow(healthRel) * spitter.m_explodeProgression);
     }
 
-    /// <summary>Per-frame wind-up ramp override for the death pop.</summary>
+    /// <summary>Per-frame wind-up glow for the death pop.</summary>
     public static void ApplyDeathRamp(InfectionSpitter spitter)
     {
         if (spitter == null)
@@ -247,11 +185,9 @@ public static class SpitterVisuals
     #region FX tint / restore
 
     /// <summary>
-    /// Tints the spitter's just-played pop effect (spitter.m_fx). Call on the
-    /// frame the pop fires (burst not yet simulated → emits tinted), or with
-    /// recolorLiveParticles for an already-airborne burst (KillSpitter case
-    /// (b) adoption). untilFinalize anchors the restore to the spitter's
-    /// finalization; otherwise a ~3s timer restores it.
+    /// Tints the spitter's current pop effect. Call on the frame the pop
+    /// fires, or pass recolorLiveParticles for a burst already in the air.
+    /// untilFinalize restores on finalize instead of after a timer.
     /// </summary>
     public static void TintPop(
         ushort index, InfectionSpitter spitter, Color32 color,
@@ -269,8 +205,7 @@ public static class SpitterVisuals
             }
             catch (ObjectCollectedException)
             {
-                // Transient IL2CPP GC race — retry. Partial re-runs are safe:
-                // captures are if-absent and the registry adds are guarded.
+                // IL2CPP GC race. Retrying a partial run is safe.
             }
             catch (Exception ex)
             {
@@ -288,8 +223,7 @@ public static class SpitterVisuals
     {
         var fx = spitter?.m_fx;
 
-        // In-pool means the instance was already returned (deactivation
-        // cleared its particles) — nothing visible to tint.
+        // Already back in the pool, nothing to tint.
         if (fx == null || fx.m_inPool)
             return;
 
@@ -306,8 +240,7 @@ public static class SpitterVisuals
 
             if (!_tintedSystems.TryGetValue(id, out var entry))
             {
-                // First sighting: one ps.main + one startColor read; the
-                // boxed wrapper is copied out by value and never stored.
+                // The boxed startColor is copied out, never stored.
                 var main = ps.main;
                 entry = new OriginalStartColor(ps, main, main.startColor);
                 _tintedSystems[id] = entry;
@@ -334,16 +267,10 @@ public static class SpitterVisuals
         }
     }
 
-    /// <summary>Flat-color startColor write through the shared gradient.</summary>
     private static void WriteStartColor(ParticleSystem.MainModule main, Color color)
         => WriteStartColor(main, ParticleSystemGradientMode.Color, color, color, null, null);
 
-    /// <summary>
-    /// Writes a startColor by mutating the single shared MinMaxGradient and
-    /// assigning it (copied by value into the native module) — no IL2CPP
-    /// allocation except the one-time shared-instance creation, which the
-    /// callers' retry loops cover.
-    /// </summary>
+    // Goes through the shared gradient so it doesn't allocate.
     private static void WriteStartColor(
         ParticleSystem.MainModule main, ParticleSystemGradientMode mode,
         Color colorMin, Color colorMax, Gradient? gradientMin, Gradient? gradientMax)
@@ -359,11 +286,8 @@ public static class SpitterVisuals
         main.startColor = g;
     }
 
-    /// <summary>Overwrites already-emitted particles' startColor. Per-particle
-    /// alpha can't be preserved — the interop Particle.startColor is
-    /// write-only (IL2CPP stripped the unused getter) — so full alpha is set;
-    /// fade-out comes from colorOverLifetime, which multiplies on top. One
-    /// Il2Cpp array alloc per call — pops are rare.</summary>
+    // Particle.startColor has no getter in interop, so alpha is set to full.
+    // colorOverLifetime still handles the fade.
     private static void RecolorLiveParticles(ParticleSystem ps, Color32 color)
     {
         var count = ps.particleCount;
@@ -375,7 +299,7 @@ public static class SpitterVisuals
 
         for (var i = 0; i < n; i++)
         {
-            // The Il2Cpp array indexer returns a copy — must write back.
+            // The indexer returns a copy, so write it back.
             var p = particles[i];
             p.startColor = new Color32(color.r, color.g, color.b, 255);
             particles[i] = p;
@@ -385,9 +309,7 @@ public static class SpitterVisuals
     }
 
     /// <summary>
-    /// Restores timer-based tints that are past due. Called from the
-    /// InfectionSpitter.Update postfix (any spitter's frame drives it); fast
-    /// path when nothing is pending. Runs even when _visualsBroken.
+    /// Restores timed tints that are due. Called from the Update postfix.
     /// </summary>
     public static void TickRestores()
     {
@@ -409,8 +331,7 @@ public static class SpitterVisuals
             RestoreSystem(id);
     }
 
-    /// <summary>Restores a dying spitter's finalize-anchored tints
-    /// (FinalizeSpitter / ReviveSpitter).</summary>
+    /// <summary>Restores a dying spitter's death-pop tints.</summary>
     public static void RestoreForSpitter(ushort index)
     {
         if (!_tintedBySpitter.TryGetValue(index, out var ids))
@@ -422,8 +343,7 @@ public static class SpitterVisuals
         _tintedBySpitter.Remove(index);
     }
 
-    /// <summary>Restores everything and clears the registry (level cleanup,
-    /// rebuild, permanent Break). Session-lifetime pools make this mandatory.</summary>
+    /// <summary>Restores everything (level cleanup, rebuild, Break).</summary>
     public static void RestoreAll()
     {
         foreach (var id in _tintedSystems.Keys.ToList())
@@ -442,7 +362,7 @@ public static class SpitterVisuals
             {
                 try
                 {
-                    // Unity-alive check: destroyed systems compare equal to null.
+                    // Destroyed systems compare equal to null.
                     if (entry.Ps != null)
                     {
                         WriteStartColor(entry.Main, entry.Mode,
@@ -453,7 +373,7 @@ public static class SpitterVisuals
                 }
                 catch (ObjectCollectedException)
                 {
-                    // Transient IL2CPP GC race — retry.
+                    // IL2CPP GC race, retry.
                     if (attempt == GcRaceAttempts)
                         Plugin.Logger.LogDebug("[SpitterKill] FX tint restore skipped (IL2CPP GC race persisted)");
                 }

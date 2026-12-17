@@ -23,24 +23,18 @@ public class Plugin : BasePlugin
 
     public static ManualLogSource Logger { get; private set; } = new("KillableSpitters");
 
-    /// <summary>
-    /// Health pool for killable spitters (any damage type drains it).
-    /// Host-authoritative: in multiplayer only the lobby host's value matters
-    /// (see SpitterKillManager).
-    /// </summary>
+    /// <summary>Spitter health. Only the host's value is used in multiplayer.</summary>
     public static float Config_SpitterHealth { get; set; }
 
     /// <summary>
-    /// Seconds a C-foamed spitter stays frozen — before it dies (if
-    /// <see cref="Config_CfoamKillsSpitters"/> is on) or thaws back to normal
-    /// (if off). Host-authoritative for the kill timing.
+    /// Seconds a foamed spitter stays frozen before it dies or thaws,
+    /// depending on <see cref="Config_CfoamKillsSpitters"/>. Host's value is used.
     /// </summary>
     public static float Config_SpitterFreezeDuration { get; set; }
 
     /// <summary>
-    /// Whether C-foam kills spitters (foamed spitter dies with the destruction
-    /// burst, no infection pop). Off keeps the vanilla freeze-only behavior.
-    /// Host-authoritative.
+    /// Whether C-foam kills spitters (no infection pop). Off keeps vanilla
+    /// freeze-only behaviour. Host's value is used.
     /// </summary>
     public static bool Config_CfoamKillsSpitters { get; set; }
 
@@ -81,20 +75,17 @@ public class Plugin : BasePlugin
 
         GameDataAPI.OnGameDataInitialized += SpitterKillManager.Setup;
 
-        // Verify the ICF-fold assumption behind the bullet damage tap
-        // (see Patch_SpitterDamage class header). Log-only.
+        // Logs whether the ICF assumption behind the bullet damage patch holds.
         Patch_SpitterDamage.LogDamageForwarderFoldState();
 
-        // Make spitters report their real health to liveness checks
-        // (vtable/MethodInfo redirect, NOT a Harmony patch — ICF fold trap;
-        // see Fix_SpitterHealthRel).
+        // Not a Harmony patch because of ICF, see Fix_SpitterHealthRel.
         Fix_SpitterHealthRel.Install();
 
         // Apply patches
         var harmony = new Harmony(Name);
         harmony.PatchAll();
 
-        // ExtraWeaponCustomization compat (soft dependency; no-op without EWC)
+        // Does nothing if EWC isn't installed
         EWCCompat.Init(harmony);
     }
 }

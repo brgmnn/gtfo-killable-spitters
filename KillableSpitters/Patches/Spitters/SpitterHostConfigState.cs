@@ -3,23 +3,15 @@ using System.Runtime.InteropServices;
 namespace KillableSpitters.Patches.Spitters;
 
 /// <summary>
-/// The host's C-foam settings, replicated to every peer once per level
-/// (AmorLib StateReplicator, ID SpitterKillManager.CONFIG_REPLICATOR_ID —
-/// the slot right after the death-state shards, same lifecycle).
+/// The host's C-foam settings, sent to every peer once per level using
+/// replicator ID SpitterKillManager.CONFIG_REPLICATOR_ID.
 ///
-/// Why this exists: CfoamKillsSpitters and SpitterFreezeDuration are
-/// host-authoritative, but both are consumed on EVERY peer — the non-lethal
-/// freeze override writes a per-peer local timer, and the lethal path must
-/// leave that timer at the vanilla 240s on every peer or vanilla thaws the
-/// spitter (m_isGlued cleared at m_stayInTimer &lt; 5) before the replicated
-/// death lands, turning the silent foam death into a full infection pop on
-/// that peer only. Reading each peer's own config there desyncs the moment
-/// two configs differ, so the host publishes its values and peers use those.
-/// Until the state has arrived (IsPublished false) a peer leaves glue vanilla.
+/// Every peer runs the freeze timer locally, so they all need the host's
+/// values. If a peer used its own config, vanilla could thaw the spitter
+/// (at m_stayInTimer &lt; 5) before the death arrives, and that peer would
+/// see an infection pop. Until the state arrives, peers leave glue vanilla.
 ///
-/// Struct size: 1 + 1 + 4 = 6 bytes (padded to 8), far under AmorLib's
-/// smallest payload bucket. The flags are bytes, not bools: Marshal.SizeOf
-/// treats bool as a 4-byte BOOL and AmorLib sizes payloads with Marshal.SizeOf.
+/// The flags are bytes because Marshal.SizeOf (used by AmorLib) treats bool as 4 bytes.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct SpitterHostConfigState
@@ -28,17 +20,15 @@ public struct SpitterHostConfigState
 
     private byte _cfoamKills;
 
-    /// <summary>Seconds a foamed spitter stays frozen before it dies
-    /// (CfoamKills) or thaws (otherwise). Finite and &gt;= 0.</summary>
+    /// <summary>Freeze seconds before death or thaw. Finite and &gt;= 0.</summary>
     public float FreezeDuration;
 
-    /// <summary>False for the pre-publish default the replicator is created
-    /// with; true once the host's SetState has landed.</summary>
+    /// <summary>True once the host's state has arrived.</summary>
     public readonly bool IsPublished => _published != 0;
 
     public readonly bool CfoamKills => _cfoamKills != 0;
 
-    /// <summary>Snapshot of this process's config, for the host to publish.</summary>
+    /// <summary>This process's config, for the host to publish.</summary>
     public static SpitterHostConfigState FromHostConfig()
     {
         var freeze = Plugin.Config_SpitterFreezeDuration;

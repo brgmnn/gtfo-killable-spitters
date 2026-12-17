@@ -8,52 +8,28 @@ using UnityEngine;
 namespace KillableSpitters.Patches;
 
 /// <summary>
-/// Stops AI bot teammates from triggering InfectionSpitter proximity aggro and
-/// explosions. Vanilla InfectionSpitter.ManagerUpdate iterates
-/// PlayerManager.PlayerAgentsInLevel with no bot check, so bots pathing near a
-/// spitter wake it, run down its trigger timer, and (on the host) explode it —
-/// causing infection damage and a noise event that wakes sleepers.
+/// Stops bot teammates from waking and exploding spitters. Vanilla
+/// InfectionSpitter.ManagerUpdate loops over all players with no bot check.
 ///
-/// IL2CPP forbids transpilers, so this prefix skips the original and reimplements
-/// the method body (decompile reference:
-/// gtfo-decompile/Modules-ASM/InfectionSpitter.cs:183-301). Intentional
-/// divergences from vanilla, all in the player loop:
+/// IL2CPP can't use transpilers, so the prefix reimplements the whole method.
+/// Differences from vanilla:
+/// 1. Bots are skipped.
+/// 2. No cap at 4 players, so spitters react to slots 5+ with LobbyExpansion.
+/// 3. Coverage is read by PlayerSlotIndex, not list position, since that's how
+///    PlayerCoverageSystem writes it. The bounds check also covers the case
+///    where LobbyExpansion didn't expand the coverage arrays.
 ///
-/// 1. Bots (Owner.IsBot) are skipped entirely.
-/// 2. Vanilla caps the loop at the first 4 entries of PlayerAgentsInLevel
-///    (m_coverageDatas is sized [4]). The cap is lifted so spitters also react
-///    to humans in slots 5+ when LobbyExpansion is installed (it expands the
-///    coverage arrays to MaxPlayers but does not patch this method).
-/// 3. Coverage is read per PlayerSlotIndex instead of per list position.
-///    PlayerCoverageSystem.GamestateUpdate writes coverage at the slot index
-///    (propagator.m_playerID = Owner.PlayerSlotIndex()), so the vanilla
-///    list-position read is only correct while list order matches slot order.
-///    The slot is bounds-checked against the coverage array, which also keeps
-///    us safe if LobbyExpansion's native array-expansion patch fails to apply.
+/// Explosions are host-only, so on clients this only affects cosmetic state.
 ///
-/// Explosions are master-only (SNet.IsMaster gate before SendExplode), so the
-/// patch is only load-bearing on the host; on clients it just keeps the cosmetic
-/// wake/purr state consistent.
-///
-/// The damage (OnIncomingDamage) and glue (OnIncomingGlue) explode paths are
-/// untouched.
-///
-/// Interplay with killable spitters (Patches/Spitters): dead/dying spitters
-/// are gated out at the very top of the prefix via
-/// SpitterKillManager.ShouldBlockManagerUpdate — StaticUpdateManager invokes
-/// ManagerUpdate through the node's m_staticUpdateOwners list regardless of
-/// GameObject active state, and mutating that IL2CPP interface list is not
-/// safe, so blocking the tick here is the removal mechanism. The gate sits
-/// before the _broken check so dead spitters stay inert even when this
-/// reimplementation has fallen back to vanilla.
+/// Dead spitters are blocked at the top via ShouldBlockManagerUpdate.
+/// StaticUpdateManager keeps ticking them even when inactive, and editing its
+/// IL2CPP list isn't safe. The check runs before _broken so dead spitters stay
+/// inert even after falling back to vanilla.
 /// </summary>
 [HarmonyPatch]
 internal static class Fix_SpitterBotAggro
 {
-    /// <summary>
-    /// Permanently fall back to vanilla behavior if the reimplementation ever
-    /// throws (e.g. a game update changed ManagerUpdate's internals).
-    /// </summary>
+    // Set if the reimplementation throws; we then use vanilla for good.
     private static bool _broken;
 
     [HarmonyPatch(typeof(InfectionSpitter), nameof(InfectionSpitter.ManagerUpdate))]
@@ -63,8 +39,7 @@ internal static class Fix_SpitterBotAggro
         AIG_CourseNode courseNode,
         ref bool __result)
     {
-        // Dead/dying spitters must not tick or proximity-explode (exception-
-        // safe: returns false on any internal error). Also drives the
+        // Dead/dying spitters must not tick or explode. This also drives the
         // fallback finalize deadline for dying spitters.
         if (Spitters.SpitterKillManager.ShouldBlockManagerUpdate(__instance))
         {
@@ -89,9 +64,8 @@ internal static class Fix_SpitterBotAggro
     }
 
     /// <summary>
-    /// Faithful port of InfectionSpitter.ManagerUpdate with bots skipped. Local
-    /// names match the decompile (flagN/numN) to ease re-diffing after game
-    /// updates.
+    /// Port of InfectionSpitter.ManagerUpdate with bots skipped. Local names
+    /// match the decompile to make diffing after game updates easier.
     /// </summary>
     private static bool ManagerUpdateNoBots(InfectionSpitter s, AIG_CourseNode courseNode)
     {
@@ -113,9 +87,7 @@ internal static class Fix_SpitterBotAggro
             if (playerAgent?.Owner == null || playerAgent.Owner.IsBot)
                 continue;
 
-            // Coverage is written per slot index, not per list position. The
-            // bounds check replaces vanilla's hard cap of 4 and covers >4-slot
-            // lobbies where the coverage arrays were not expanded.
+            // Coverage is indexed by slot. The bounds check replaces vanilla's cap of 4.
             var slot = playerAgent.PlayerSlotIndex;
 
             if (slot < 0 || slot >= coverage.Length)

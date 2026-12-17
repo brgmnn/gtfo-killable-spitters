@@ -4,53 +4,38 @@ using UnityEngine;
 namespace KillableSpitters.Patches;
 
 /// <summary>
-/// Stops trip mines / deployed mines from being <i>triggered</i> by an InfectionSpitter on
-/// their own. All three mine variants — the mine-deployer mine, the disposable trip mine and
-/// the C-foam trip mine — are a single MineDeployerInstance driven by one shared detection
-/// component, MineDeployerInstance_Detect_Laser. Its UpdateDetection SphereCasts along the laser
-/// and detonates the instant the nearest hit is on the EnemyDamagable layer. A spitter's damage
-/// collider (InfectionSpitterDamage) sits on that layer, so a mine whose beam lines up with a
-/// spitter detonates the moment it is placed — with killable spitters in play that is an easy,
-/// frustrating way to end a run (the mine goes off in the player's face).
+/// Stops spitters from triggering mines. All mine types share
+/// MineDeployerInstance_Detect_Laser, which fires as soon as the nearest hit on
+/// the beam is on the EnemyDamagable layer. Spitter colliders are on that layer,
+/// so a mine pointed at a spitter goes off in the player's face when placed.
 ///
-/// This prefix leaves vanilla behavior completely intact except in the one case that matters:
-/// when the beam's nearest target is a spitter. It then looks <i>past</i> the spitter(s) — a
-/// spitter is a fixed object on the line, but enemies cross the beam wherever their path
-/// intersects it, often farther out than the spitter — and:
-///   - if any non-spitter enemy is on the beam before a wall occludes it, it lets vanilla trigger
-///     (the resulting explosion legitimately also damages the spitter, which is wanted);
-///   - if the beam sees <i>only</i> spitter(s), it suppresses the trigger and just keeps the laser
-///     length in sync via the public UpdateDetectionRange, as vanilla would for a non-trigger hit.
+/// If the nearest hit is a spitter, we look past it. If a real enemy is on the
+/// beam before a wall, vanilla triggers as normal (and the blast still hurts the
+/// spitter). If only spitters are on the beam, we skip the trigger and just
+/// update the laser length.
 ///
-/// This is deliberately look-past rather than a simpler "nearest hit is a spitter -> ignore":
-/// because a stationary spitter is often closer than where an enemy actually crosses the laser, a
-/// nearest-only skip would leave the mine unable to fire at enemies behind the spitter, breaking
-/// "they can still trigger if there's some other enemy that would normally trigger them".
+/// We look past rather than just ignoring the nearest spitter because enemies
+/// often cross the beam behind the spitter, and the mine should still fire.
 ///
-/// Detection only runs on the network master (MineDeployerInstance.FixedUpdate gates on
-/// SNet.IsMaster), so this is host-authoritative and needs no netcode. UpdateDetection has a real,
-/// non-trivial body, so it is not an IL2CPP identical-code-folding hazard.
+/// Detection only runs on the host, so no netcode is needed. UpdateDetection
+/// has a real body, so it's safe from ICF.
 ///
-/// Look-past uses only the single-hit Physics.SphereCast overload the game itself uses (a proven
-/// interop signature) rather than SphereCastAll, advancing the ray origin past each spitter.
-/// Unity's SphereCast ignores colliders the sphere already overlaps at its start, so stepping past
-/// a spitter cannot re-hit the same spitter.
+/// We use the same single-hit Physics.SphereCast the game uses, stepping past
+/// each spitter. SphereCast ignores colliders it starts inside, so it can't
+/// re-hit the same spitter.
 ///
-/// Decompile reference: gtfo-decompile/Modules-ASM/MineDeployerInstance_Detect_Laser.cs.
+/// See MineDeployerInstance_Detect_Laser in the decompile.
 /// </summary>
 [HarmonyPatch]
 internal static class Fix_SpitterMineTrigger
 {
-    /// <summary>Sphere radius vanilla UpdateDetection casts with.</summary>
+    // Same radius vanilla UpdateDetection uses.
     internal const float BeamRadius = 0.1f;
 
-    /// <summary>
-    /// Safety bound on the look-past loop (spitters stepped over on one beam). Real beams cross at
-    /// most one or two spitters; the cap only guards against a pathological collider arrangement.
-    /// </summary>
+    // Safety cap on spitters stepped over per beam. Real beams hit one or two at most.
     private const int MaxLookPastSteps = 8;
 
-    /// <summary>Permanently fall back to vanilla behavior if the patch ever throws.</summary>
+    // Set if the patch throws; we then use vanilla for good.
     private static bool _broken;
 
     [HarmonyPatch(typeof(MineDeployerInstance_Detect_Laser),
@@ -63,7 +48,7 @@ internal static class Fix_SpitterMineTrigger
 
         try
         {
-            // Only the modes vanilla acts on; for anything else vanilla just early-returns.
+            // Vanilla returns early for other modes.
             var mode = __instance.m_core.Mode;
             if (mode != eStickyMineMode.Explode && mode != eStickyMineMode.Alarm)
                 return true;
@@ -78,22 +63,20 @@ internal static class Fix_SpitterMineTrigger
             var scanMask = __instance.m_scanMask;
             var enemyMask = __instance.m_enemyMask;
 
-            // Replicate vanilla's nearest-hit probe to decide whether we need to intervene at all.
+            // Same nearest-hit probe as vanilla.
             if (!Physics.SphereCast(origin, BeamRadius, dir, out var nearest, maxDist, scanMask))
-                return true;                                    // clear beam -> vanilla
+                return true;                                    // clear beam, vanilla
             if (!IsOnMask(nearest.collider, enemyMask))
-                return true;                                    // wall nearest -> vanilla (no trigger)
+                return true;                                    // wall nearest, vanilla (no trigger)
             if (!SpitterColliders.IsSpitter(nearest.collider))
-                return true;                                    // real enemy nearest -> vanilla triggers
+                return true;                                    // real enemy nearest, vanilla triggers
 
-            // Nearest target is a spitter. Look past it for any non-spitter enemy that is not
-            // occluded by a wall.
+            // Nearest hit is a spitter. Look past it for a real enemy before a wall.
             if (HasNonSpitterEnemy(origin, dir, maxDist, scanMask, enemyMask))
-                return true;                                    // real enemy on the beam -> let vanilla trigger
+                return true;                                    // real enemy on the beam, let vanilla trigger
 
-            // Only spitter(s) on the beam: suppress the trigger, but keep the laser's visual length
-            // in sync (vanilla would set it to the nearest hit distance for a non-triggering hit;
-            // it never reaches that code for an enemy-layer hit because it triggers first).
+            // Only spitters on the beam. Don't trigger, but set the laser length like vanilla
+            // does for a non-triggering hit.
             if (nearest.distance != __instance.DetectionRange)
                 __instance.UpdateDetectionRange(nearest.distance);
             return false;
@@ -108,8 +91,7 @@ internal static class Fix_SpitterMineTrigger
     }
 
     /// <summary>
-    /// Walks the beam from <paramref name="origin"/>, stepping over spitter hits, and reports
-    /// whether a non-spitter enemy is reachable before a wall blocks the line.
+    /// Walks the beam past spitters and returns true if a real enemy is hit before a wall.
     /// </summary>
     private static bool HasNonSpitterEnemy(
         Vector3 origin, Vector3 dir, float remaining, int scanMask, LayerMask enemyMask)
@@ -119,15 +101,12 @@ internal static class Fix_SpitterMineTrigger
             if (!Physics.SphereCast(origin, BeamRadius, dir, out var hit, remaining, scanMask))
                 return false;                                   // nothing more on the beam
             if (!IsOnMask(hit.collider, enemyMask))
-                return false;                                   // wall -> everything beyond is occluded
+                return false;                                   // wall, everything past it is blocked
             if (!SpitterColliders.IsSpitter(hit.collider))
                 return true;                                    // a real enemy is on the beam
 
-            // Spitter: advance just past it and keep looking. The 0.2 m advance leaves the next
-            // cast's start sphere (radius BeamRadius) clear of the face we just hit, so a thin
-            // spitter collider is not re-hit; a collider thicker than that puts the start inside
-            // it, which SphereCast ignores. Either way forward progress is guaranteed and
-            // MaxLookPastSteps bounds the loop.
+            // Spitter: step just past it and cast again. If the new start is inside a thick
+            // collider, SphereCast ignores it, so we always make progress.
             var advance = hit.distance + 0.2f;
             origin += dir * advance;
             remaining -= advance;

@@ -3,16 +3,12 @@ using UnityEngine;
 namespace KillableSpitters.Patches;
 
 /// <summary>
-/// Shared collider→spitter resolution for the spitter patches.
+/// Helpers to get a spitter from a hit collider.
 /// </summary>
 internal static class SpitterColliders
 {
     /// <summary>
-    /// Resolves the hit collider's damageable as an InfectionSpitterDamage (the spitter's
-    /// IDamageable, the sibling component weapons hit). The spitter's damage collider carries
-    /// InfectionSpitterDamage directly, mirroring how an enemy limb collider carries
-    /// Dam_EnemyDamageLimb; a ColliderMaterial indirection is handled as a fallback for colliders
-    /// that reference their damageable elsewhere.
+    /// Gets the InfectionSpitterDamage on the collider, falling back to ColliderMaterial.Damageable.
     /// </summary>
     internal static bool TryGetDamage(Collider collider, out InfectionSpitterDamage damage)
     {
@@ -32,6 +28,6 @@ internal static class SpitterColliders
         return damage != null;
     }
 
-    /// <summary>True iff the hit collider belongs to a spitter.</summary>
+    /// <summary>True if the collider belongs to a spitter.</summary>
     internal static bool IsSpitter(Collider collider) => TryGetDamage(collider, out _);
 }

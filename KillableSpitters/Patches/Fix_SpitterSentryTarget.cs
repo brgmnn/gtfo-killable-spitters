@@ -6,43 +6,28 @@ using UnityEngine;
 namespace KillableSpitters.Patches;
 
 /// <summary>
-/// Stops legacy sentry detection from being blinded by spitters once
-/// Fix_SpitterHealthRel makes them report health. Sentries with
-/// ArchetypeDataBlock.Sentry_LegacyEnemyDetection scan via
-/// SentryGunInstance_Detection.CheckForTargetLegacy: an OverlapSphere on
-/// MASK_SENTRYGUN_DETECTION_TARGETS (= the EnemyDamagable layer — exactly
-/// where spitter damage colliders live), returning on the FIRST damageable in
-/// the cone with GetHealthRel() > 0. Its target condition tolerates a null
-/// GetBaseAgent() (decompile SentryGunInstance_Detection.cs:220-227), so a
-/// live-health spitter in the cone makes it `return null` — which reads as
-/// "no target" AND stops the scan, leaving the sentry unable to acquire real
-/// enemies behind or beside the spitter every frame the spitter is visible.
-/// Vanilla never hit this because spitters reported 0 health.
+/// Stops spitters from blinding sentries that use legacy detection
+/// (ArchetypeDataBlock.Sentry_LegacyEnemyDetection).
+/// SentryGunInstance_Detection.CheckForTargetLegacy returns on the first
+/// damageable in the cone with GetHealthRel() > 0, even if it has no agent.
+/// Once Fix_SpitterHealthRel gives spitters health, a visible spitter makes it
+/// return null and stop scanning, so the sentry never sees enemies near it.
 ///
-/// This prefix reimplements the scan (static method with a real body — no
-/// IL2CPP identical-code-folding hazard) with one change: agent-less
-/// damageables never acquire and never stop the scan; the loop just keeps
-/// looking, restoring "sentries ignore spitters but still see enemies past
-/// them" (same intent as the mine-laser look-past in Fix_SpitterMineTrigger).
-/// For health-0 damageables the reimplementation is behavior-identical to
-/// vanilla (both skip), so the patch is safe regardless of whether the
-/// GetHealthRel redirect installed.
+/// The prefix reimplements the scan, but agent-less damageables are skipped
+/// instead of ending it. For health-0 damageables it matches vanilla, so it's
+/// safe whether or not the GetHealthRel redirect installed. The method has a
+/// real body, so no ICF risk.
 ///
-/// The non-legacy path (CheckForTarget) walks AIG course-node enemy lists —
-/// EnemyAgents only, spitters can never appear there — and needs no guard.
-/// The reimplementation is a pure local read (OverlapSphere + linecasts) and
-/// sends nothing, so it needs no netcode regardless of who runs it.
-///
-/// Decompile reference: gtfo-decompile/Modules-ASM/SentryGunInstance_Detection.cs.
+/// The non-legacy CheckForTarget only walks EnemyAgents and needs no fix. The
+/// scan only reads physics and sends nothing, so no netcode is needed.
 /// </summary>
 [HarmonyPatch]
 internal static class Fix_SpitterSentryTarget
 {
-    /// <summary>Vanilla's extra line-of-sight probe offsets (up / left of the
-    /// target position, decompile :215-217).</summary>
+    // Vanilla's extra line-of-sight probe offsets (up and left of the target).
     private const float LosProbeOffset = 0.4f;
 
-    /// <summary>Permanently fall back to vanilla behavior if the patch ever throws.</summary>
+    // Set if the patch throws; we then use vanilla for good.
     private static bool _broken;
 
     [HarmonyPatch(typeof(SentryGunInstance_Detection),
@@ -69,9 +54,7 @@ internal static class Fix_SpitterSentryTarget
     }
 
     /// <summary>
-    /// Vanilla CheckForTargetLegacy with agent-less damageables (spitters)
-    /// skipped instead of terminating the scan. Check order, masks, probes and
-    /// first-match semantics all match vanilla.
+    /// Vanilla CheckForTargetLegacy, but spitters are skipped instead of ending the scan.
     /// </summary>
     private static EnemyAgent? CheckForTargetSkippingSpitters(
         ArchetypeDataBlock archetypeData, Transform detectionSource)
@@ -105,8 +88,7 @@ internal static class Fix_SpitterSentryTarget
             if (damageable.GetHealthRel() <= 0f)
                 continue;
 
-            // The one behavioral change: vanilla `return baseAgent` here even
-            // when the agent is null (the spitter case) — we keep scanning.
+            // Only change from vanilla: it returns here even with a null agent.
             var enemy = damageable.GetBaseAgent()?.TryCast<EnemyAgent>();
             if (enemy == null)
                 continue;

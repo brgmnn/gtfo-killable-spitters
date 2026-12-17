@@ -5,24 +5,15 @@ using HarmonyLib;
 namespace KillableSpitters.Patches.Compat;
 
 /// <summary>
-/// Soft-dependency compat driver for ExtraWeaponCustomization (EWC). EWC's
-/// custom damage systems bypass the vanilla IDamageable paths this mod taps,
-/// and filter spitters out before ever calling one:
-///  - Projectiles / DoT gate on GetBaseDamagable().GetHealthRel() > 0 — fixed
-///    generically by Fix_SpitterHealthRel (no EWC patch needed).
-///  - Explosions never enumerate spitters at all (Fix_EWCExplosion).
-///  - Foam explicitly blacklists non-agent damageables (Fix_EWCFoam).
+/// Applies the ExtraWeaponCustomization (EWC) compat patches when EWC is loaded.
+/// EWC skips spitters in its own damage code. Projectiles/DoT are already
+/// handled by Fix_SpitterHealthRel; explosions and foam need patches here.
 ///
-/// Structure rules (why this looks the way it does):
-///  - The patch classes carry NO [HarmonyPatch] attributes, so
-///    harmony.PatchAll() never touches EWC types — patches are applied
-///    manually here, only after the EWC plugin is confirmed loaded.
-///  - Each Apply and patch method keeps EWC types strictly inside method
-///    bodies/signatures that are only JIT-compiled when EWC is present; this
-///    driver's own signatures are EWC-free, so it is always safe to call.
-///  - Each patch application is individually try/caught: an EWC refactor
-///    breaks that one compat feature with a warning, never the mod. Verified
-///    against EWC 4.12.0 and 4.12.6 (the patched surfaces are identical).
+/// Gotchas:
+///  - The EWC patch classes have no [HarmonyPatch] attributes so PatchAll()
+///    never loads EWC types. Keep EWC types out of this class's signatures.
+///  - Each patch is applied in its own try/catch so an EWC update only breaks
+///    that feature. Tested with EWC 4.12.0 and 4.12.6.
 /// </summary>
 internal static class EWCCompat
 {
@@ -58,8 +49,7 @@ internal static class EWCCompat
         }
     }
 
-    /// <summary>Keeps the delegate invocation (and with it the first JIT of
-    /// the EWC-typed Apply body) inside the caller's try/catch frame.</summary>
+    // Keeps the JIT of the EWC-typed Apply inside the caller's try/catch.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ApplyIsolated(Harmony harmony, Action<Harmony> apply) => apply(harmony);
 }

@@ -3,40 +3,29 @@ using System.Runtime.InteropServices;
 namespace KillableSpitters.Patches.Spitters;
 
 /// <summary>
-/// Replicated dead-spitter bitmask for one shard of the spitter index space.
-/// Used with AmorLib StateReplicator for multiplayer sync (host broadcast +
-/// late-joiner recall).
-///
-/// AmorLib state payloads are capped at 256 bytes, so the full index space is
-/// split across SpitterKillManager.SHARD_COUNT replicators. Each shard covers
-/// SpittersPerShard consecutive spitter indices:
-///   shard = spitterIndex / SpittersPerShard
-///   local = spitterIndex % SpittersPerShard
-///
-/// Struct size: 1 (ShardIndex) + 240 (mask) = 241 bytes.
+/// Dead-spitter bitmask for one shard, synced with an AmorLib StateReplicator
+/// (also covers late joiners). AmorLib payloads max out at 256 bytes, so
+/// indices are split across SpitterKillManager.SHARD_COUNT shards.
+/// Size is 1 + 240 = 241 bytes.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct SpitterDeathState
 {
     public const int MaskBytes = 240;
 
-    /// <summary>Spitter indices covered per shard: 240 * 8 = 1920.</summary>
+    /// <summary>1920 spitters per shard.</summary>
     public const int SpittersPerShard = MaskBytes * 8;
 
-    /// <summary>
-    /// Which shard this state belongs to. Set once at replicator creation;
-    /// carried in the payload as a debugging cross-check.
-    /// </summary>
+    /// <summary>Set at creation, only used as a debugging check.</summary>
     public byte ShardIndex;
 
     private fixed byte _deadBits[MaskBytes];
 
-    /// <summary>Maps a global spitter index to its (shard, local) coordinates.</summary>
+    /// <summary>Spitter index to (shard, index within shard).</summary>
     public static (int shard, int local) MapIndex(ushort spitterIndex)
         => (spitterIndex / SpittersPerShard, spitterIndex % SpittersPerShard);
 
-    // Note: not marked readonly — taking a pointer to a fixed buffer is not
-    // permitted inside readonly members.
+    // Can't be readonly, fixed buffers can't be pinned in readonly members.
     public void SetDead(int localIndex)
     {
         if (localIndex < 0 || localIndex >= SpittersPerShard)
@@ -46,7 +35,7 @@ public unsafe struct SpitterDeathState
             bits[localIndex >> 3] |= (byte)(1 << (localIndex & 7));
     }
 
-    /// <summary>Raw mask byte access, used to diff old vs new state cheaply.</summary>
+    /// <summary>Raw mask byte, for diffing old and new state.</summary>
     public byte GetMaskByte(int byteIndex)
     {
         if (byteIndex < 0 || byteIndex >= MaskBytes)
