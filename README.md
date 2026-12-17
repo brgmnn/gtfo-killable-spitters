@@ -42,5 +42,4 @@ Config file: `BepInEx/config/the_tavern-KillableSpitters.cfg`
   and [ToolBugFix](https://thunderstore.io/c/gtfo/p/Dinorush/ToolBugFix/):
   safe to run alongside. Their C-foam and mine-laser patches expect anything
   they hit to be a regular enemy, which spitters aren't. KillableSpitters
-  handles those cases itself, so foaming spitters and laying mines near them
-  is safe with either mod installed.
+  handles those cases itself.
