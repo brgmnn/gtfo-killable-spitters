@@ -138,8 +138,8 @@ internal static unsafe class Fix_SpitterHealthRel
             {
                 // Interop calls (EWC) still work via the MethodInfo write.
                 Plugin.Logger.LogWarning(
-                    "[SpitterHealthRel] No vtable slot referenced GetHealthRel's MethodInfo — native " +
-                    "interface dispatch keeps the vanilla 0 (managed/interop callers are still redirected)");
+                    "[SpitterHealthRel] No vtable slot found for GetHealthRel. Native callers still " +
+                    "get 0, managed callers are redirected");
             }
         }
         catch (Exception ex)

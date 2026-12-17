@@ -18,18 +18,6 @@ Also includes spitter bug fixes:
 - Sentries using legacy detection no longer stall target acquisition while a
   spitter sits in their detection cone.
 
-## Compatibility
-
-- [ExtraWeaponCustomization](https://thunderstore.io/c/gtfo/p/Dinorush/ExtraWeaponCustomization/):
-  EWC custom projectiles, DoTs, explosions and foam all affect spitters. No
-  config needed, the integration is inactive if EWC isn't installed.
-- [DoorEnemyFixUpdated](https://thunderstore.io/c/gtfo/p/Dinorush/DoorEnemyFixUpdated/)
-  and [ToolBugFix](https://thunderstore.io/c/gtfo/p/Dinorush/ToolBugFix/):
-  safe to run alongside. Their C-foam and mine-laser patches expect anything
-  they hit to be a regular enemy, which spitters aren't. KillableSpitters
-  handles those cases itself, so foaming spitters and laying mines near them
-  is safe with either mod installed.
-
 ## Installation
 
 Install from Thunderstore as `the_tavern-KillableSpitters` using r2modman or
@@ -44,3 +32,15 @@ Config file: `BepInEx/config/the_tavern-KillableSpitters.cfg`
 | `SpitterHealth`         | `General` | `30.0`  | Health pool for killable spitters (drained by any damage type). Values below `1.0` are raised to `1.0`. Only the host's value applies.                                       |
 | `SpitterFreezeDuration` | `C-Foam`  | `0.7`   | Seconds a C-foamed spitter stays frozen — before it dies (if `CfoamKillsSpitters` is on) or thaws back to normal (if off). Only the host's value applies.                    |
 | `CfoamKillsSpitters`    | `C-Foam`  | `true`  | Whether C-foam kills spitters (foamed spitter dies with the destruction burst, no infection pop). Off keeps the vanilla freeze-only behavior. Only the host's value applies. |
+
+## Compatibility
+
+- [ExtraWeaponCustomization](https://thunderstore.io/c/gtfo/p/Dinorush/ExtraWeaponCustomization/):
+  EWC custom projectiles, DoTs, explosions and foam all affect spitters. No
+  config needed, the integration is inactive if EWC isn't installed.
+- [DoorEnemyFixUpdated](https://thunderstore.io/c/gtfo/p/Dinorush/DoorEnemyFixUpdated/)
+  and [ToolBugFix](https://thunderstore.io/c/gtfo/p/Dinorush/ToolBugFix/):
+  safe to run alongside. Their C-foam and mine-laser patches expect anything
+  they hit to be a regular enemy, which spitters aren't. KillableSpitters
+  handles those cases itself, so foaming spitters and laying mines near them
+  is safe with either mod installed.

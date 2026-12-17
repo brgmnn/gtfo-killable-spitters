@@ -18,10 +18,6 @@ Makes GTFO's infection spitters killable.
   targets, so `Trigger`s restricted to `HitEnemy`/`HitPlayer` never match a
   spitter hit. Use `"Trigger": "Hit"` for effects that should also apply
   to spitters.)
-- **Works with DoorEnemyFixUpdated and ToolBugFix**: their C-foam and
-  mine-laser patches expect anything they hit to be a regular enemy, which
-  spitters aren't. KillableSpitters handles those cases itself, so foaming
-  spitters and laying mines near them is safe with either mod installed.
 
 Also includes spitter bug fixes:
 

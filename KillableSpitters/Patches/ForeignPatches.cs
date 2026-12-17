@@ -22,16 +22,16 @@ internal static class ForeignPatches
 
             var present = owners.Count > 0;
             Plugin.Logger.LogDebug(present
-                ? $"[{logTag}] Foreign {original.Name} patch owner(s): {string.Join(", ", owners)} — " +
-                  "spitter NRE suppression armed"
-                : $"[{logTag}] No foreign {original.Name} patch — spitter NRE suppression disarmed");
+                ? $"[{logTag}] {original.Name} is patched by {string.Join(", ", owners)}, " +
+                  "suppressing spitter NREs"
+                : $"[{logTag}] {original.Name} isn't patched by another mod, not suppressing");
             return present;
         }
         catch (Exception ex)
         {
             Plugin.Logger.LogWarning(
-                $"[{logTag}] Could not inspect {original.Name} patches, arming the suppression " +
-                $"conservatively: {ex.Message}");
+                $"[{logTag}] Couldn't check {original.Name} patches, suppressing spitter NREs " +
+                $"anyway: {ex.Message}");
             return true;
         }
     }

@@ -49,10 +49,8 @@ internal static class Fix_SpitterMineDetectionCrash
         {
             _logged = true;
             Plugin.Logger.LogWarning(
-                $"[{LogTag}] Suppressed a NullReferenceException from another mod's " +
-                "MineDeployerInstance_Detect_Laser.UpdateDetection prefix on a mine laser hitting a " +
-                "spitter (e.g. DoorEnemyFixUpdated, ToolBugFix). That patch expects a regular enemy; " +
-                "spitters aren't one, so KillableSpitters handles it to keep mines working.");
+                $"[{LogTag}] Another mod's mine patch (DoorEnemyFixUpdated or ToolBugFix) threw " +
+                "on a spitter. Suppressed, mines still work. Logged once.");
         }
 
         return null; // swallow

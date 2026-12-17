@@ -54,10 +54,9 @@ internal static class Fix_SpitterGlueCollisionCrash
             {
                 _loggedProbeFailure = true;
                 Plugin.Logger.LogError(
-                    "[SpitterGlueCollisionCrash] Could not identify the glue collision target; " +
-                    "suppressing this and every later NullReferenceException on " +
-                    "GlueGunProjectile.CollisionCheck conservatively — a real crash may be hidden " +
-                    $"behind this until the probe works again: {ex}");
+                    "[SpitterGlueCollisionCrash] Couldn't tell what the glue hit, so glue " +
+                    "NullReferenceExceptions are being suppressed. This may hide an unrelated " +
+                    $"bug: {ex}");
             }
         }
 
@@ -68,10 +67,8 @@ internal static class Fix_SpitterGlueCollisionCrash
         {
             _logged = true;
             Plugin.Logger.LogWarning(
-                "[SpitterGlueCollisionCrash] Suppressed a NullReferenceException from another mod's " +
-                "GlueGunProjectile.CollisionCheck postfix on a glue-vs-spitter collision (e.g. " +
-                "DoorEnemyFixUpdated, ToolBugFix). That patch expects a regular enemy; spitters " +
-                "aren't one, so KillableSpitters handles it to keep C-Foam / glue mines working.");
+                "[SpitterGlueCollisionCrash] Another mod's glue patch (DoorEnemyFixUpdated or " +
+                "ToolBugFix) threw on a spitter. Suppressed, C-foam still works. Logged once.");
         }
 
         return null; // swallow

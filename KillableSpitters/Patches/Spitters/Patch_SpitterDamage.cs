@@ -179,15 +179,14 @@ internal static class Patch_SpitterDamage
             if (codePtrs.Values.Distinct().Count() == 1)
             {
                 Plugin.Logger.LogDebug(
-                    "[SpitterKill] InfectionSpitterDamage damage forwarders share one native body " +
-                    $"(ICF-folded at 0x{codePtrs["BulletDamage"]:X}, expected — none of them is patched)");
+                    "[SpitterKill] Damage forwarders are ICF-folded at " +
+                    $"0x{codePtrs["BulletDamage"]:X} as expected");
             }
             else
             {
                 Plugin.Logger.LogWarning(
-                    "[SpitterKill] Damage forwarders are NOT folded on this build — the ICF assumption " +
-                    "that keeps them unpatchable no longer holds (the tap is on OnIncomingDamage, but the " +
-                    "house rule against patching a forwarder still stands): "
+                    "[SpitterKill] Damage forwarders aren't folded on this build. Nothing breaks, " +
+                    "but the ICF notes in Patch_SpitterDamage are out of date: "
                     + string.Join(", ", codePtrs.Select(kv => $"{kv.Key}=0x{kv.Value:X}")));
             }
         }
