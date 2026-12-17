@@ -3,6 +3,23 @@
 See more at https://github.com/brgmnn/gtfo-killable-spitters
 
 
+## [v1.2.1](https://github.com/brgmnn/gtfo-killable-spitters/releases/tag/v1.2.1) — December 17, 2026
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+### Changes
+
+* Fix: With [DoorEnemyFixUpdated](https://thunderstore.io/c/gtfo/p/Dinorush/DoorEnemyFixUpdated/) or [ToolBugFix](https://thunderstore.io/c/gtfo/p/Dinorush/ToolBugFix/) installed, a mine laser hitting a spitter threw a `NullReferenceException` every host physics tick
+* The C-Foam crash workaround now also covers [ToolBugFix](https://thunderstore.io/c/gtfo/p/Dinorush/ToolBugFix/)'s foam patch, not just DoorEnemyFixUpdated ≤ 1.1.3
+* The README has a new Compatibility section covering ExtraWeaponCustomization, DoorEnemyFixUpdated and ToolBugFix
+* Add dependency on [GTFO-API](https://thunderstore.io/c/gtfo/p/GTFOModding/GTFO_API/) 0.6.1
+  * This was previously bundled in BepInEx
+* Dependency: [BepInExPack_GTFO](https://thunderstore.io/c/gtfo/p/BepInEx/BepInExPack_GTFO/) bumped from 3.2.2 to 3.2.4
+* Dependency: [AmorLib](https://thunderstore.io/c/gtfo/p/Amorously/AmorLib/) bumped from 1.2.7 to 1.4.0
+
+**Full Changelog**: https://github.com/brgmnn/gtfo-killable-spitters/compare/v1.2.0...v1.2.1
+
+
 ## [v1.2.0](https://github.com/brgmnn/gtfo-killable-spitters/releases/tag/v1.2.0) — September 14, 2026
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
