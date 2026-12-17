@@ -105,9 +105,13 @@ Deferred work and known limitations. Fixed items get removed, not checked off.
 - Host migration is out of scope (`SpitterKillManager`).
 - A late joiner sees the default glow until the spitter's next hit
   (`SpitterVisuals`).
-- The `DoorEnemyFixUpdated` ≤ 1.1.3 glue-crash suppression
-  (`Fix_SpitterGlueCollisionCrash`) papers over a foreign bug; the real fix
-  belongs upstream in DoorEnemyFixUpdated.
+- The DoorEnemyFixUpdated / ToolBugFix crash suppressions
+  (`Fix_SpitterGlueCollisionCrash`, `Fix_SpitterMineDetectionCrash`) work
+  around their unguarded `GetBaseAgent()` derefs in the glue `Post_Collision`
+  and mine `Pre_Detection` patches; null guards upstream would let both be
+  deleted. While those mods are installed, a spitter on a mine's beam also
+  blocks the beam for enemies behind it (the look-past in
+  `Fix_SpitterMineTrigger` never gets to run).
 - Pooled pop FX reuse can un-anchor a death-pop tint if the same pooled
   instance is handed to another spitter's pop mid-burst (`SpitterVisuals`,
   cosmetic only).

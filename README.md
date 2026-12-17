@@ -17,12 +17,18 @@ Also includes spitter bug fixes:
   the beam looks past spitters and still triggers on real enemies behind them.
 - Sentries using legacy detection no longer stall target acquisition while a
   spitter sits in their detection cone.
-- Suppresses a hard crash when foaming a spitter while `DoorEnemyFixUpdated`
-  ≤ 1.1.3 is installed (that mod's glue patch crashes on spitters).
 
-Works with [ExtraWeaponCustomization](https://thunderstore.io/c/gtfo/p/Dinorush/ExtraWeaponCustomization/):
-EWC custom projectiles, DoTs, explosions and foam all affect spitters. No
-config needed, the integration is inactive if EWC isn't installed.
+## Compatibility
+
+- [ExtraWeaponCustomization](https://thunderstore.io/c/gtfo/p/Dinorush/ExtraWeaponCustomization/):
+  EWC custom projectiles, DoTs, explosions and foam all affect spitters. No
+  config needed, the integration is inactive if EWC isn't installed.
+- [DoorEnemyFixUpdated](https://thunderstore.io/c/gtfo/p/Dinorush/DoorEnemyFixUpdated/)
+  and [ToolBugFix](https://thunderstore.io/c/gtfo/p/Dinorush/ToolBugFix/):
+  safe to run alongside. Their C-foam and mine-laser patches expect anything
+  they hit to be a regular enemy, which spitters aren't. KillableSpitters
+  handles those cases itself, so foaming spitters and laying mines near them
+  is safe with either mod installed.
 
 ## Installation
 
